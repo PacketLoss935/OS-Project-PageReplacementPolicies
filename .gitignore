@@ -1,0 +1,8 @@
+# CMake-generated files (the top-level Makefile is kept on purpose)
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+# Build outputs
+vmtrace
+short-loop
+*.o
