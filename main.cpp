@@ -1,6 +1,7 @@
 #include <iostream>
 #include <string>
 #include <deque>
+#include <vector>
 #include <algorithm>
 #include <unistd.h>
 #include <sys/ptrace.h>
@@ -46,6 +47,34 @@ public:
     }
 };
 
+class Clock : public Policy {
+    std::vector<unsigned long long> pages;   // frames, in a circle order
+    std::vector<bool> ref;                    // reference bit/frame
+    int hand = 0;
+public:
+    Clock(int f) : Policy(f) {}
+    bool access(unsigned long long page) override {
+        auto it = std::find(pages.begin(), pages.end(), page);
+        if (it != pages.end()) {            // hit: set ref bit
+            ref[it - pages.begin()] = true;
+            return false;
+        }
+        if ((int) pages.size() < frames) {       // free frame
+            pages.push_back(page);
+            ref.push_back(true);
+            return true;
+        }
+        while (ref[hand]) {        // second chance
+            ref[hand] = false;
+            hand = (hand + 1) % frames;
+        }
+        pages[hand] = page;      //replace
+        ref[hand] = true;
+        hand = (hand + 1) % frames;
+        return true;
+    }
+};
+
 int main(int argc, char* argv[]) {
     std::string policy = "fifo";
     int max_pages = 10;
@@ -71,6 +100,7 @@ int main(int argc, char* argv[]) {
         user_regs_struct regs;
         Policy *pager;
         if (policy == "lru") pager = new LRU(max_pages);
+        else if (policy == "clock") pager = new Clock(max_pages);
         else pager = new FIFO(max_pages);
         unsigned long mref = 0, pgfault = 0, last_page = 0;
         int status;
