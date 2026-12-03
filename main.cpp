@@ -9,7 +9,7 @@
 #include <sys/user.h>
 #include <linux/ptrace.h>
 
-// access() returns true when the reference causes a page fault
+// access() returns True when the reference causes a page fault
 class Policy {
 public:
     int frames;
@@ -23,7 +23,24 @@ public:
     FIFO(int f) : Policy(f) {}
     bool access(unsigned long long page) override {
         if (std::find(pages.begin(), pages.end(), page) != pages.end()) return false;
-        if ((int) pages.size() == frames) pages.pop_front();   // evict oldest
+        if ((int) pages.size() == frames) pages.pop_front();   // evict oldest pagfe
+        pages.push_back(page);
+        return true;
+    }
+};
+
+class LRU : public Policy {
+    std::deque<unsigned long long> pages;
+public:
+    LRU(int f) : Policy(f) {}
+    bool access(unsigned long long page) override {
+        auto it = std::find(pages.begin(), pages.end(), page);
+        if (it != pages.end()) {                 // hit: move to most-recnt end
+            pages.erase(it);
+            pages.push_back(page);
+            return false;
+        }
+        if ((int) pages.size() == frames) pages.pop_front();   //evict least recent
         pages.push_back(page);
         return true;
     }
@@ -34,7 +51,7 @@ int main(int argc, char* argv[]) {
     int max_pages = 10;
     bool verbose = false, quiet = false;
     int opt;
-    // "+" stops at the first non-option so the tracee's flags are not parsed
+    // "+" stops at the first non-option
     while ((opt = getopt(argc, argv, "+p:n:vq")) != -1) {
         switch (opt) {
             case 'p': policy = optarg; break;
@@ -52,7 +69,9 @@ int main(int argc, char* argv[]) {
         execvp(argv[optind], &argv[optind]);
     } else {
         user_regs_struct regs;
-        Policy *pager = new FIFO(max_pages);
+        Policy *pager;
+        if (policy == "lru") pager = new LRU(max_pages);
+        else pager = new FIFO(max_pages);
         unsigned long mref = 0, pgfault = 0, last_page = 0;
         int status;
         // Wait for the child to stop before starting to trace its system calls
