@@ -75,6 +75,28 @@ public:
     }
 };
 
+class LFU : public Policy {
+    std::vector<unsigned long long> pages;   //frames in arrival order
+    std::vector<unsigned long> count;    // reference count/frame
+public:
+    LFU(int f) : Policy(f) {}
+    bool access(unsigned long long page) override {
+        auto it = std::find(pages.begin(), pages.end(), page);
+        if (it != pages.end()) {         // hit: count reference
+            count[it - pages.begin()]++;
+            return false;
+        }
+        if ((int) pages.size() == frames) {    // evict least frequently used
+            int victim = std::min_element(count.begin(), count.end()) - count.begin();
+            pages.erase(pages.begin() + victim);
+            count.erase(count.begin() + victim);
+        }
+        pages.push_back(page);
+        count.push_back(1);
+        return true;
+    }
+};
+
 int main(int argc, char* argv[]) {
     std::string policy = "fifo";
     int max_pages = 10;
@@ -101,6 +123,7 @@ int main(int argc, char* argv[]) {
         Policy *pager;
         if (policy == "lru") pager = new LRU(max_pages);
         else if (policy == "clock") pager = new Clock(max_pages);
+        else if (policy == "lfu") pager = new LFU(max_pages);
         else pager = new FIFO(max_pages);
         unsigned long mref = 0, pgfault = 0, last_page = 0;
         int status;
