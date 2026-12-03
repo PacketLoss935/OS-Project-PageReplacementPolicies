@@ -33,7 +33,8 @@ int main(int argc, char* argv[]) {
             ptrace((__ptrace_request) PTRACE_GETREGS, ch_pid, nullptr, &regs);
             if (errno)
                 perror("After GETREGS");
-            std::printf("%llx\n", regs.rip);
+            unsigned long long page_num = regs.rip >> PAGE_SHIFT;
+            std::printf("%llx Page %llx\n", regs.rip, page_num);
             // Continue tracing to the next system call of the child process
             ptrace((__ptrace_request) PTRACE_SINGLESTEP, ch_pid, nullptr, nullptr);
         }
