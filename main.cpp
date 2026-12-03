@@ -1,11 +1,33 @@
 #include <iostream>
 #include <string>
+#include <deque>
+#include <algorithm>
 #include <unistd.h>
 #include <sys/ptrace.h>
 #include <sys/wait.h>
 #include <sys/errno.h>
 #include <sys/user.h>
 #include <linux/ptrace.h>
+
+// access() returns true when the reference causes a page fault
+class Policy {
+public:
+    int frames;
+    Policy(int f) : frames(f) {}
+    virtual bool access(unsigned long long page) = 0;
+};
+
+class FIFO : public Policy {
+    std::deque<unsigned long long> pages;
+public:
+    FIFO(int f) : Policy(f) {}
+    bool access(unsigned long long page) override {
+        if (std::find(pages.begin(), pages.end(), page) != pages.end()) return false;
+        if ((int) pages.size() == frames) pages.pop_front();   // evict oldest
+        pages.push_back(page);
+        return true;
+    }
+};
 
 int main(int argc, char* argv[]) {
     std::string policy = "fifo";
@@ -30,29 +52,37 @@ int main(int argc, char* argv[]) {
         execvp(argv[optind], &argv[optind]);
     } else {
         user_regs_struct regs;
+        Policy *pager = new FIFO(max_pages);
+        unsigned long mref = 0, pgfault = 0, last_page = 0;
+        int status;
         // Wait for the child to stop before starting to trace its system calls
         wait(nullptr);
-        perror("After first wait in parent");
         ptrace((__ptrace_request) PTRACE_SETOPTIONS, ch_pid, nullptr, PTRACE_O_TRACESYSGOOD);
-        perror("After PTRACE_SETOPTIONS");
         // Start tracing at the (first) system call of the child process
         ptrace((__ptrace_request) PTRACE_SINGLESTEP, ch_pid, nullptr, nullptr);
-        perror("After PTRACE_SINGLESTEP");
         while(true) {
-            pid_t who = wait(nullptr);
-            if (errno)
-                perror("After parent wait in loop");
-            if (who == -1 || errno) break;
+            wait(&status);
+            if (WIFEXITED(status)) break;
             // Get information about the current system call
             ptrace((__ptrace_request) PTRACE_GETREGS, ch_pid, nullptr, &regs);
-            if (errno)
-                perror("After GETREGS");
             unsigned long long page_num = regs.rip >> PAGE_SHIFT;
-            std::printf("%llx Page %llx\n", regs.rip, page_num);
+            bool new_page = page_num != last_page;
+            last_page = page_num;
+            mref++;
+            if (pager->access(page_num)) {
+                pgfault++;
+                if (quiet) std::printf("Page Fault #%lu at %llx\n", pgfault, page_num);
+            }
+            if (!quiet && (verbose || new_page)) {
+                std::printf("[%lu/%lu] At: %llx", mref, pgfault, regs.rip);
+                if (new_page) std::printf("  Page: %llx", page_num);
+                std::printf("\n");
+            }
             // Continue tracing to the next system call of the child process
             ptrace((__ptrace_request) PTRACE_SINGLESTEP, ch_pid, nullptr, nullptr);
         }
-        std::cout << "From Parent" << std::endl;
+        std::printf("\nPage Allocation: %d, RefCount: %lu, Page Faults: %lu (%.4f%%)\n",
+                    max_pages, mref, pgfault, 100.0 * pgfault / mref);
     }
     return 0;
 }
